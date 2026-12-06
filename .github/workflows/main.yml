@@ -22,8 +22,7 @@ jobs:
           ./gradlew assembleDebug
 
       - name: Upload APK
-        uses: android-actions/upload-artifact@v4
-        if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: GOLDEN-MOD-Template
           path: app/build/outputs/apk/debug/*.apk
