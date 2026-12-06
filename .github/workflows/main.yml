@@ -16,16 +16,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
       - name: Build Debug APK
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: android-actions/upload-artifact@v4
+        if: always()
         with:
           name: GOLDEN-MOD-Template
           path: app/build/outputs/apk/debug/*.apk
