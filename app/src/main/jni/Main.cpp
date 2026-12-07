@@ -15,6 +15,8 @@
 #include "Menu/Jni.hpp"
 #include "Includes/Macros.h"
 
+#define targetLibName OBFUSCATE("libil2cpp.so")
+
 struct MemPatches {
     MemoryPatch godMode;
     MemoryPatch freezeGranny;
@@ -32,22 +34,22 @@ void *hack_thread(void *) {
 
     do {
         sleep(1);
-    } while (!isLibraryLoaded(OBFUSCATE("libil2cpp.so")));
+    } while (!isLibraryLoaded(targetLibName));
 
-    LOGI(OBFUSCATE("libil2cpp.so loaded"));
+    LOGI(OBFUSCATE("%s has been loaded"), (const char *) targetLibName);
 
 #if defined(__aarch64__)
     // 1. Бессмертие — AIFollow.letMomSwing() -> RET
-    gPatches.godMode = MemoryPatch::createWithHex(OBFUSCATE("libil2cpp.so"), 0x1451688, OBFUSCATE("C0 03 5F D6"));
+    gPatches.godMode = MemoryPatch::createWithHex(getAbsoluteAddress(targetLibName, 0x1451688), OBFUSCATE("C0 03 5F D6"));
 
     // 2. Заморозка бабки — AIFollow.Update() -> RET
-    gPatches.freezeGranny = MemoryPatch::createWithHex(OBFUSCATE("libil2cpp.so"), 0x144FA30, OBFUSCATE("C0 03 5F D6"));
+    gPatches.freezeGranny = MemoryPatch::createWithHex(getAbsoluteAddress(targetLibName, 0x144FA30), OBFUSCATE("C0 03 5F D6"));
 
     // 3. Невидимость — CanSeePlayer() -> MOV W0, #0; RET
-    gPatches.invisibility = MemoryPatch::createWithHex(OBFUSCATE("libil2cpp.so"), 0x144A250, OBFUSCATE("00 00 80 52 C0 03 5F D6"));
+    gPatches.invisibility = MemoryPatch::createWithHex(getAbsoluteAddress(targetLibName, 0x144A250), OBFUSCATE("00 00 80 52 C0 03 5F D6"));
 
     // 4. Отключить погоню — AIFollow.newNav() -> RET
-    gPatches.noNav = MemoryPatch::createWithHex(OBFUSCATE("libil2cpp.so"), 0x1451E2C, OBFUSCATE("C0 03 5F D6"));
+    gPatches.noNav = MemoryPatch::createWithHex(getAbsoluteAddress(targetLibName, 0x1451E2C), OBFUSCATE("C0 03 5F D6"));
 #endif
 
     LOGI(OBFUSCATE("Done"));
@@ -120,8 +122,6 @@ void Init(JNIEnv *env, jobject thiz, jobject ctx, jobject title, jobject subtitl
     setText(env, title, OBFUSCATE("<b>GOLDEN MOD</b>"));
     setText(env, subtitle, OBFUSCATE("<b>Granny v1.8.13</b>"));
 
-    setDialog(ctx, env, OBFUSCATE("Title"), OBFUSCATE("Message"), OBFUSCATE("Open Menu"), OBFUSCATE("Minimize"));
-
     Toast(env, ctx, OBFUSCATE("GOLDEN MOD LOADED"), ToastLength::LENGTH_LONG);
 }
 
@@ -129,7 +129,7 @@ int RegisterMenu(JNIEnv *env) {
     JNINativeMethod methods[] = {
             {OBFUSCATE("Icon"),            OBFUSCATE("()Ljava/lang/String;"),                                                           reinterpret_cast<void *>(Icon)},
             {OBFUSCATE("IconWebViewData"), OBFUSCATE("()Ljava/lang/String;"),                                                           reinterpret_cast<void *>(IconWebViewData)},
-            {OBFUSCATE("IsGameLibLoaded"), OBFUSCATE("()Z"),                                                                            reinterpret_cast<void *>(IsGameLibLoaded)},
+            {OBFUSCATE("IsGameLibLoaded"), OBFUSCATE("()Z"),                                                                            reinterpret_cast<void *>(isGameLibLoaded)},
             {OBFUSCATE("Init"),            OBFUSCATE("(Landroid/content/Context;Landroid/widget/TextView;Landroid/widget/TextView;)V"), reinterpret_cast<void *>(Init)},
             {OBFUSCATE("SettingsList"),    OBFUSCATE("()[Ljava/lang/String;"),                                                          reinterpret_cast<void *>(SettingsList)},
             {OBFUSCATE("GetFeatureList"),  OBFUSCATE("()[Ljava/lang/String;"),                                                          reinterpret_cast<void *>(GetFeatureList)},
