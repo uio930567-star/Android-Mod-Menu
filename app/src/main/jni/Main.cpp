@@ -40,16 +40,16 @@ void *hack_thread(void *) {
 
 #if defined(__aarch64__)
     // 1. Бессмертие — AIFollow.letMomSwing() -> RET
-    gPatches.godMode = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, 0x1451688), OBFUSCATE("C0 03 5F D6"));
+    gPatches.godMode = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, OBFUSCATE("0x1451688")), OBFUSCATE("C0 03 5F D6"));
 
     // 2. Заморозка бабки — AIFollow.Update() -> RET
-    gPatches.freezeGranny = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, 0x144FA30), OBFUSCATE("C0 03 5F D6"));
+    gPatches.freezeGranny = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, OBFUSCATE("0x144FA30")), OBFUSCATE("C0 03 5F D6"));
 
     // 3. Невидимость — CanSeePlayer() -> MOV W0, #0; RET
-    gPatches.invisibility = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, 0x144A250), OBFUSCATE("00 00 80 52 C0 03 5F D6"));
+    gPatches.invisibility = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, OBFUSCATE("0x144A250")), OBFUSCATE("00 00 80 52 C0 03 5F D6"));
 
     // 4. Отключить погоню — AIFollow.newNav() -> RET
-    gPatches.noNav = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, 0x1451E2C), OBFUSCATE("C0 03 5F D6"));
+    gPatches.noNav = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, OBFUSCATE("0x1451E2C")), OBFUSCATE("C0 03 5F D6"));
 #endif
 
     LOGI(OBFUSCATE("Done"));
