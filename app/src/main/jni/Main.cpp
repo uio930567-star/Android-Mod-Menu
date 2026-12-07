@@ -8,6 +8,8 @@
 #include <fstream>
 #include <iostream>
 #include <dlfcn.h>
+#include <cstdio>
+#include <cstdlib>
 #include "Includes/Logger.h"
 #include "Includes/obfuscate.h"
 #include "Includes/Utils.hpp"
@@ -16,6 +18,31 @@
 #include "Includes/Macros.h"
 
 #define targetLibName OBFUSCATE("libil2cpp.so")
+
+uintptr_t findLibraryBase(const char *library) {
+    char filename[0xFF] = {0};
+    char buffer[1024] = {0};
+    FILE *fp = nullptr;
+    uintptr_t address = 0;
+
+    sprintf(filename, OBFUSCATE("/proc/self/maps"));
+    fp = fopen(filename, OBFUSCATE("rt"));
+    if (fp == nullptr) {
+        return 0;
+    }
+
+    while (fgets(buffer, sizeof(buffer), fp)) {
+        if (strstr(buffer, library)) {
+            address = (uintptr_t) strtoul(buffer, nullptr, 16);
+            break;
+        }
+    }
+
+    if (fp) {
+        fclose(fp);
+    }
+    return address;
+}
 
 struct MemPatches {
     MemoryPatch godMode;
@@ -32,24 +59,26 @@ bool feature4 = false;
 void *hack_thread(void *) {
     LOGI(OBFUSCATE("pthread created"));
 
+    uintptr_t il2cppBase = 0;
     do {
         sleep(1);
-    } while (!isLibraryLoaded(targetLibName));
+        il2cppBase = findLibraryBase("libil2cpp.so");
+    } while (il2cppBase == 0);
 
-    LOGI(OBFUSCATE("%s has been loaded"), (const char *) targetLibName);
+    LOGI(OBFUSCATE("libil2cpp.so base: %lx"), il2cppBase);
 
 #if defined(__aarch64__)
-    // 1. Бессмертие — AIFollow.letMomSwing() -> RET
-    gPatches.godMode = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, OBFUSCATE("0x1451688")), OBFUSCATE("C0 03 5F D6"));
+    // 1. Бессмертие (не бьёт битой) — AIFollow.letMomSwing() -> RET
+    gPatches.godMode = MemoryPatch::createWithHex(il2cppBase + 0x1451688, OBFUSCATE("C0 03 5F D6"));
 
     // 2. Заморозка бабки — AIFollow.Update() -> RET
-    gPatches.freezeGranny = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, OBFUSCATE("0x144FA30")), OBFUSCATE("C0 03 5F D6"));
+    gPatches.freezeGranny = MemoryPatch::createWithHex(il2cppBase + 0x144FA30, OBFUSCATE("C0 03 5F D6"));
 
     // 3. Невидимость — CanSeePlayer() -> MOV W0, #0; RET
-    gPatches.invisibility = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, OBFUSCATE("0x144A250")), OBFUSCATE("00 00 80 52 C0 03 5F D6"));
+    gPatches.invisibility = MemoryPatch::createWithHex(il2cppBase + 0x144A250, OBFUSCATE("00 00 80 52 C0 03 5F D6"));
 
     // 4. Отключить погоню — AIFollow.newNav() -> RET
-    gPatches.noNav = MemoryPatch::createWithHex((uintptr_t) getAbsoluteAddress(targetLibName, OBFUSCATE("0x1451E2C")), OBFUSCATE("C0 03 5F D6"));
+    gPatches.noNav = MemoryPatch::createWithHex(il2cppBase + 0x1451E2C, OBFUSCATE("C0 03 5F D6"));
 #endif
 
     LOGI(OBFUSCATE("Done"));
