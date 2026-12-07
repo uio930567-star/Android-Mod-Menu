@@ -8,8 +8,6 @@
 #include <fstream>
 #include <iostream>
 #include <dlfcn.h>
-#include <cstdio>
-#include <cstdlib>
 #include "Includes/Logger.h"
 #include "Includes/obfuscate.h"
 #include "Includes/Utils.hpp"
@@ -18,31 +16,6 @@
 #include "Includes/Macros.h"
 
 #define targetLibName OBFUSCATE("libil2cpp.so")
-
-uintptr_t findLibraryBase(const char *library) {
-    char filename[0xFF] = {0};
-    char buffer[1024] = {0};
-    FILE *fp = nullptr;
-    uintptr_t address = 0;
-
-    sprintf(filename, OBFUSCATE("/proc/self/maps"));
-    fp = fopen(filename, OBFUSCATE("rt"));
-    if (fp == nullptr) {
-        return 0;
-    }
-
-    while (fgets(buffer, sizeof(buffer), fp)) {
-        if (strstr(buffer, library)) {
-            address = (uintptr_t) strtoul(buffer, nullptr, 16);
-            break;
-        }
-    }
-
-    if (fp) {
-        fclose(fp);
-    }
-    return address;
-}
 
 struct MemPatches {
     MemoryPatch godMode;
@@ -57,18 +30,14 @@ bool feature3 = false;
 bool feature4 = false;
 
 void *hack_thread(void *) {
-    LOGI(OBFUSCATE("pthread created"));
-
-    uintptr_t il2cppBase = 0;
     do {
         sleep(1);
-        il2cppBase = findLibraryBase("libil2cpp.so");
-    } while (il2cppBase == 0);
+    } while (!isLibraryLoaded(targetLibName));
 
-    LOGI(OBFUSCATE("libil2cpp.so base: %lx"), il2cppBase);
+    uintptr_t il2cppBase = getLibraryAddress(targetLibName);
 
 #if defined(__aarch64__)
-    // 1. Бессмертие (не бьёт битой) — AIFollow.letMomSwing() -> RET
+    // 1. Бессмертие — AIFollow.letMomSwing() -> RET
     gPatches.godMode = MemoryPatch::createWithHex(il2cppBase + 0x1451688, OBFUSCATE("C0 03 5F D6"));
 
     // 2. Заморозка бабки — AIFollow.Update() -> RET
@@ -81,7 +50,6 @@ void *hack_thread(void *) {
     gPatches.noNav = MemoryPatch::createWithHex(il2cppBase + 0x1451E2C, OBFUSCATE("C0 03 5F D6"));
 #endif
 
-    LOGI(OBFUSCATE("Done"));
     return nullptr;
 }
 
@@ -115,7 +83,11 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
         case 0:
             feature1 = boolean;
             if (feature1) {
-                gPatches.godMode.Modify();
+                if (gPatches.godMode.Modify()) {
+                    Toast(env, obj, OBFUSCATE("God Mode: OK!"), ToastLength::LENGTH_SHORT);
+                } else {
+                    Toast(env, obj, OBFUSCATE("God Mode: FAIL!"), ToastLength::LENGTH_SHORT);
+                }
             } else {
                 gPatches.godMode.Restore();
             }
@@ -123,7 +95,11 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
         case 1:
             feature2 = boolean;
             if (feature2) {
-                gPatches.freezeGranny.Modify();
+                if (gPatches.freezeGranny.Modify()) {
+                    Toast(env, obj, OBFUSCATE("Freeze Granny: OK!"), ToastLength::LENGTH_SHORT);
+                } else {
+                    Toast(env, obj, OBFUSCATE("Freeze Granny: FAIL!"), ToastLength::LENGTH_SHORT);
+                }
             } else {
                 gPatches.freezeGranny.Restore();
             }
