@@ -21,7 +21,7 @@ struct MemPatches {
     MemoryPatch godMode;
     MemoryPatch freezeGranny;
     MemoryPatch invisibility;
-    MemoryPatch noNav;
+    MemoryPatch noChase;
 } gPatches;
 
 bool feature1 = false;
@@ -37,17 +37,17 @@ void *hack_thread(void *) {
     uintptr_t il2cppBase = getLibraryAddress(targetLibName);
 
 #if defined(__aarch64__)
-    // 1. Бессмертие — AIFollow.letMomSwing() -> RET
-    gPatches.godMode = MemoryPatch::createWithHex(il2cppBase + 0x1451688, OBFUSCATE("C0 03 5F D6"));
+    // 1. Бессмертие — EnemyAIGranny.Playercaught() -> RET
+    gPatches.godMode = MemoryPatch::createWithHex(il2cppBase + 0x145C468, OBFUSCATE("C0 03 5F D6"));
 
-    // 2. Заморозка бабки — AIFollow.Update() -> RET
-    gPatches.freezeGranny = MemoryPatch::createWithHex(il2cppBase + 0x144FA30, OBFUSCATE("C0 03 5F D6"));
+    // 2. Заморозка бабки — EnemyAIGranny.FixedUpdate() -> RET
+    gPatches.freezeGranny = MemoryPatch::createWithHex(il2cppBase + 0x1455230, OBFUSCATE("C0 03 5F D6"));
 
-    // 3. Невидимость — CanSeePlayer() -> MOV W0, #0; RET
-    gPatches.invisibility = MemoryPatch::createWithHex(il2cppBase + 0x144A250, OBFUSCATE("00 00 80 52 C0 03 5F D6"));
+    // 3. Невидимость — seePlayer Update() -> RET
+    gPatches.invisibility = MemoryPatch::createWithHex(il2cppBase + 0x14D8C8C, OBFUSCATE("C0 03 5F D6"));
 
-    // 4. Отключить погоню — AIFollow.newNav() -> RET
-    gPatches.noNav = MemoryPatch::createWithHex(il2cppBase + 0x1451E2C, OBFUSCATE("C0 03 5F D6"));
+    // 4. Отключить погоню — EnemyAIGranny.followPlayer() -> RET
+    gPatches.noChase = MemoryPatch::createWithHex(il2cppBase + 0x145C4FC, OBFUSCATE("C0 03 5F D6"));
 #endif
 
     return nullptr;
@@ -84,9 +84,7 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
             feature1 = boolean;
             if (feature1) {
                 if (gPatches.godMode.Modify()) {
-                    Toast(env, obj, OBFUSCATE("God Mode: OK!"), ToastLength::LENGTH_SHORT);
-                } else {
-                    Toast(env, obj, OBFUSCATE("God Mode: FAIL!"), ToastLength::LENGTH_SHORT);
+                    Toast(env, obj, OBFUSCATE("God Mode: ON!"), ToastLength::LENGTH_SHORT);
                 }
             } else {
                 gPatches.godMode.Restore();
@@ -96,9 +94,7 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
             feature2 = boolean;
             if (feature2) {
                 if (gPatches.freezeGranny.Modify()) {
-                    Toast(env, obj, OBFUSCATE("Freeze Granny: OK!"), ToastLength::LENGTH_SHORT);
-                } else {
-                    Toast(env, obj, OBFUSCATE("Freeze Granny: FAIL!"), ToastLength::LENGTH_SHORT);
+                    Toast(env, obj, OBFUSCATE("Freeze Granny: ON!"), ToastLength::LENGTH_SHORT);
                 }
             } else {
                 gPatches.freezeGranny.Restore();
@@ -107,7 +103,9 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
         case 2:
             feature3 = boolean;
             if (feature3) {
-                gPatches.invisibility.Modify();
+                if (gPatches.invisibility.Modify()) {
+                    Toast(env, obj, OBFUSCATE("Invisibility: ON!"), ToastLength::LENGTH_SHORT);
+                }
             } else {
                 gPatches.invisibility.Restore();
             }
@@ -115,9 +113,11 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
         case 3:
             feature4 = boolean;
             if (feature4) {
-                gPatches.noNav.Modify();
+                if (gPatches.noChase.Modify()) {
+                    Toast(env, obj, OBFUSCATE("No Chase: ON!"), ToastLength::LENGTH_SHORT);
+                }
             } else {
-                gPatches.noNav.Restore();
+                gPatches.noChase.Restore();
             }
             break;
     }
