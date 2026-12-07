@@ -3,8 +3,6 @@
 #include <cstring>
 #include <pthread.h>
 #include <thread>
-#include <cstring>
-#include <string>
 #include <jni.h>
 #include <unistd.h>
 #include <fstream>
@@ -16,26 +14,55 @@
 #include "Menu/Menu.hpp"
 #include "Menu/Jni.hpp"
 #include "Includes/Macros.h"
-#include "dobby.h"
 
-int scoreMul = 1, coinsMul = 1;
+struct MemPatches {
+    MemoryPatch godMode;
+    MemoryPatch freezeGranny;
+    MemoryPatch invisibility;
+    MemoryPatch noNav;
+} gPatches;
 
-// Do not change or translate the first text unless you know what you are doing
-// Assigning feature numbers is optional. Without it, it will automatically count for you, starting from 0
-// Assigned feature numbers can be like any numbers 1,3,200,10... instead in order 0,1,2,3,4,5...
-// ButtonLink, Category, RichTextView and RichWebView is not counted. They can't have feature number assigned
-// Toggle, ButtonOnOff and Checkbox can be switched on by default, if you add True_. Example: CheckBox_True_The Check Box
-// To learn HTML, go to this page: https://www.w3schools.com/
+bool feature1 = false;
+bool feature2 = false;
+bool feature3 = false;
+bool feature4 = false;
+
+void *hack_thread(void *) {
+    LOGI(OBFUSCATE("pthread created"));
+
+    do {
+        sleep(1);
+    } while (!isLibraryLoaded(OBFUSCATE("libil2cpp.so")));
+
+    LOGI(OBFUSCATE("libil2cpp.so loaded"));
+
+#if defined(__aarch64__)
+    // 1. Бессмертие — AIFollow.letMomSwing() -> RET
+    gPatches.godMode = MemoryPatch::createWithHex(OBFUSCATE("libil2cpp.so"), 0x1451688, OBFUSCATE("C0 03 5F D6"));
+
+    // 2. Заморозка бабки — AIFollow.Update() -> RET
+    gPatches.freezeGranny = MemoryPatch::createWithHex(OBFUSCATE("libil2cpp.so"), 0x144FA30, OBFUSCATE("C0 03 5F D6"));
+
+    // 3. Невидимость — CanSeePlayer() -> MOV W0, #0; RET
+    gPatches.invisibility = MemoryPatch::createWithHex(OBFUSCATE("libil2cpp.so"), 0x144A250, OBFUSCATE("00 00 80 52 C0 03 5F D6"));
+
+    // 4. Отключить погоню — AIFollow.newNav() -> RET
+    gPatches.noNav = MemoryPatch::createWithHex(OBFUSCATE("libil2cpp.so"), 0x1451E2C, OBFUSCATE("C0 03 5F D6"));
+#endif
+
+    LOGI(OBFUSCATE("Done"));
+    return nullptr;
+}
 
 jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
     jobjectArray ret;
 
     const char *features[] = {
             OBFUSCATE("Category_GOLDEN MOD"),
-            OBFUSCATE("Toggle_Невидимость от бабки"),
-            OBFUSCATE("Toggle_Отключить погоню"),
-            OBFUSCATE("Toggle_Без капканов"),
-            OBFUSCATE("Toggle_Не поворачивается"),
+            OBFUSCATE("0_Toggle_Бессмертие (God Mode)"),
+            OBFUSCATE("1_Toggle_Заморозка бабки"),
+            OBFUSCATE("2_Toggle_Невидимость"),
+            OBFUSCATE("3_Toggle_Отключить погоню"),
     };
 
     int Total_Feature = (sizeof features / sizeof features[0]);
@@ -49,113 +76,113 @@ jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
     return (ret);
 }
 
-bool btnPressed = false;
+void Changes(JNIEnv *env, jclass clazz, jobject obj,
+             jint featNum, jstring featName, jint value, jlong Lvalue,
+             jboolean boolean, jstring str) {
 
-//Target main lib here
-#define targetLibName OBFUSCATE("libil2cpp.so")
-
-void Changes(JNIEnv *env, jclass clazz, jobject obj, jint featNum, jstring featName, jint value, jlong Lvalue, jboolean boolean, jstring text) {
-
-      switch (featNum) {
+    switch (featNum) {
+        case 0:
+            feature1 = boolean;
+            if (feature1) {
+                gPatches.godMode.Modify();
+            } else {
+                gPatches.godMode.Restore();
+            }
+            break;
         case 1:
-            PATCH_SWITCH(targetLibName, "0x14D4C8C", "C0 03 5F D6", boolean);
+            feature2 = boolean;
+            if (feature2) {
+                gPatches.freezeGranny.Modify();
+            } else {
+                gPatches.freezeGranny.Restore();
+            }
             break;
         case 2:
-            PATCH_SWITCH(targetLibName, "0x14584FC", "C0 03 5F D6", boolean);
+            feature3 = boolean;
+            if (feature3) {
+                gPatches.invisibility.Modify();
+            } else {
+                gPatches.invisibility.Restore();
+            }
             break;
         case 3:
-            PATCH_SWITCH(targetLibName, "0x1457808", "C0 03 5F D6", boolean);
+            feature4 = boolean;
+            if (feature4) {
+                gPatches.noNav.Modify();
+            } else {
+                gPatches.noNav.Restore();
+            }
             break;
-        case 4:
-            PATCH_SWITCH(targetLibName, "0x1457AB8", "C0 03 5F D6", boolean);
-            break;
     }
-  }
-    
-
-//CharacterPlayer
-void (*StartInvcibility)(void *instance, float duration);
-
-void (*old_Update)(void *instance);
-void Update(void *instance) {
-    if (instance != nullptr) {
-        if (btnPressed) {
-            StartInvcibility(instance, 30);
-            btnPressed = false;
-        }
-    }
-    return old_Update(instance);
 }
 
-/*
- void (*old_AddScore)(void *instance, int score);
- void AddScore(void *instance, int score) {
-    //default any actions
-    return old_AddScore(instance, score * scoreMul);
- }
-*/
-// === This function was completely replaced with `install_hook_name` from dobby.h ===
-// (base name, return type, ... args)
-install_hook_name(AddScore, void *, void *instance, int score) {
-    // default any actions
+void Init(JNIEnv *env, jobject thiz, jobject ctx, jobject title, jobject subtitle) {
+    setText(env, title, OBFUSCATE("<b>GOLDEN MOD</b>"));
+    setText(env, subtitle, OBFUSCATE("<b>Granny v1.8.13</b>"));
 
-    // use orig_ for call original function
-    return orig_AddScore(instance, score + scoreMul);
+    setDialog(ctx, env, OBFUSCATE("Title"), OBFUSCATE("Message"), OBFUSCATE("Open Menu"), OBFUSCATE("Minimize"));
+
+    Toast(env, ctx, OBFUSCATE("GOLDEN MOD LOADED"), ToastLength::LENGTH_LONG);
 }
 
-void (*old_AddCoins)(void *instance, int count);
-void AddCoins(void *instance, int count) {
-    return old_AddCoins(instance, count * coinsMul);
+int RegisterMenu(JNIEnv *env) {
+    JNINativeMethod methods[] = {
+            {OBFUSCATE("Icon"),            OBFUSCATE("()Ljava/lang/String;"),                                                           reinterpret_cast<void *>(Icon)},
+            {OBFUSCATE("IconWebViewData"), OBFUSCATE("()Ljava/lang/String;"),                                                           reinterpret_cast<void *>(IconWebViewData)},
+            {OBFUSCATE("IsGameLibLoaded"), OBFUSCATE("()Z"),                                                                            reinterpret_cast<void *>(IsGameLibLoaded)},
+            {OBFUSCATE("Init"),            OBFUSCATE("(Landroid/content/Context;Landroid/widget/TextView;Landroid/widget/TextView;)V"), reinterpret_cast<void *>(Init)},
+            {OBFUSCATE("SettingsList"),    OBFUSCATE("()[Ljava/lang/String;"),                                                          reinterpret_cast<void *>(SettingsList)},
+            {OBFUSCATE("GetFeatureList"),  OBFUSCATE("()[Ljava/lang/String;"),                                                          reinterpret_cast<void *>(GetFeatureList)},
+    };
+
+    jclass clazz = env->FindClass(OBFUSCATE("com/android/support/Menu"));
+    if (!clazz)
+        return JNI_ERR;
+    if (env->RegisterNatives(clazz, methods, sizeof(methods) / sizeof(methods[0])) != 0)
+        return JNI_ERR;
+    return JNI_OK;
 }
 
-
-// we will run our hacks in a new thread so our while loop doesn't block process main thread
-void hack_thread() {
-    // This loop should be always enabled in unity game
-    // because libil2cpp.so is not loaded into memory immediately.
-    while (!isLibraryLoaded(targetLibName)) {
-        sleep(1); // Wait for target lib be loaded.
-    }
-
-    // In Android Studio, to switch between arm64-v8a and armeabi-v7a syntax highlighting,
-    // You can modify the "Active ABI" in "Build Variants" to switch to another architecture for parsing.
-#if defined(__aarch64__)
-    //Il2Cpp: Use RVA offset
-    StartInvcibility = (void (*)(void *, float)) getAbsoluteAddress(targetLibName, OBFUSCATE("0x107A3BC"));
-    StartInvcibility = (void (*)(void *, float)) getAbsoluteAddress(targetLibName, OBFUSCATE("_characterPlayer_Update"));
-
-    HOOK(targetLibName, "0x107A2FC", AddCoins, old_AddCoins);
-
-    // HOOK(targetLibName, "0x107A2E0", AddScore, old_AddScore);
-    // === This function was completely replaced with super-macro `install_hook_name` from dobby.h ===
-    // don't forget set address for install_hook:
-    // ! getAbsoluteAddress not have OBFUSCATE, so don't forget use his here
-    install_hook_AddScore(getAbsoluteAddress(targetLibName,OBFUSCATE("0x107A2E0")));
-
-    HOOK(targetLibName, "0x1078C44", Update, old_Update);
-    //HOOK(targetLibName, "0x1079728", Kill, old_Kill);
-    //HOOK(targetLibName, "_example__sym", Kill, old_Kill);
-    //HOOK_NO_ORIG("libFileC.so", "0x123456", FunctionExample);
-    //HOOK_NO_ORIG("libFileC.so", "_example__sym", FunctionExample);
-
-    //PATCH(targetLibName, "0x10709AC", "E05F40B2C0035FD6");
-
-    INST(targetLibName, "0x23558C", "AnyNameForDetect", true);
-
-    // LOGI(OBFUSCATE("Test SYM: 0x%llx"), (uintptr_t)getAbsoluteAddress(OBFUSCATE("libil2cpp.so"), OBFUSCATE("il2cpp_init")));
-#elif defined(__arm__)
-    //Put your code here if you want the code to be compiled for armv7 only
-#endif
-
-    LOGI(OBFUSCATE("Done"));
+int RegisterPreferences(JNIEnv *env) {
+    JNINativeMethod methods[] = {
+            {OBFUSCATE("Changes"), OBFUSCATE("(Landroid/content/Context;ILjava/lang/String;IJZLjava/lang/String;)V"), reinterpret_cast<void *>(Changes)},
+    };
+    jclass clazz = env->FindClass(OBFUSCATE("com/android/support/Preferences"));
+    if (!clazz)
+        return JNI_ERR;
+    if (env->RegisterNatives(clazz, methods, sizeof(methods) / sizeof(methods[0])) != 0)
+        return JNI_ERR;
+    return JNI_OK;
 }
 
-// Functions with `__attribute__((constructor))` are executed immediately when System.loadLibrary("lib_name") is called.
-// If there are multiple such functions at the same time, `constructor(priority)` (the priority is an integer)
-// will determine the execution priority, otherwise the execution order is undefined behavior.
+int RegisterMain(JNIEnv *env) {
+    JNINativeMethod methods[] = {
+            {OBFUSCATE("CheckOverlayPermission"), OBFUSCATE("(Landroid/content/Context;)V"), reinterpret_cast<void *>(CheckOverlayPermission)},
+    };
+    jclass clazz = env->FindClass(OBFUSCATE("com/android/support/Main"));
+    if (!clazz)
+        return JNI_ERR;
+    if (env->RegisterNatives(clazz, methods, sizeof(methods) / sizeof(methods[0])) != 0)
+        return JNI_ERR;
+    return JNI_OK;
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+JNI_OnLoad(JavaVM *vm, void *reserved) {
+    JNIEnv *env;
+    vm->GetEnv((void **) &env, JNI_VERSION_1_6);
+    if (RegisterMenu(env) != 0)
+        return JNI_ERR;
+    if (RegisterPreferences(env) != 0)
+        return JNI_ERR;
+    if (RegisterMain(env) != 0)
+        return JNI_ERR;
+    return JNI_VERSION_1_6;
+}
+
 __attribute__((constructor))
 void lib_main() {
-    // Create a new thread so it does not block the main thread, means the game would not freeze
-    // In modern C++, you should use std::thread(yourFunction).detach() instead of pthread_create
-    std::thread(hack_thread).detach();
+    pthread_t ptid;
+    pthread_create(&ptid, nullptr, hack_thread, nullptr);
 }
