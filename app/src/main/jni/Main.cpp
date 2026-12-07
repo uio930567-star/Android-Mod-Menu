@@ -118,13 +118,6 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
     }
 }
 
-void Init(JNIEnv *env, jobject thiz, jobject ctx, jobject title, jobject subtitle) {
-    setText(env, title, OBFUSCATE("<b>GOLDEN MOD</b>"));
-    setText(env, subtitle, OBFUSCATE("<b>Granny v1.8.13</b>"));
-
-    Toast(env, ctx, OBFUSCATE("GOLDEN MOD LOADED"), ToastLength::LENGTH_LONG);
-}
-
 __attribute__((constructor))
 void lib_main() {
     pthread_t ptid;
