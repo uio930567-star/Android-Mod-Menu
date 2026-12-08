@@ -43,17 +43,71 @@ bool feature4 = false;
 bool flyMode = false;
 bool superSpeed = false;
 bool antiSpider = false;
+bool teleportItemsTrigger = false;
 int flySpeed = 6;
+
+std::vector<void *> itemTransforms;
 
 void (*Transform_get_position_Injected)(void *nativePtr, Vector3 *ret);
 void (*Transform_set_position_Injected)(void *nativePtr, Vector3 *value);
 void (*Transform_get_rotation_Injected)(void *nativePtr, Quaternion *ret);
+
+void (*old_ItemStart)(void *instance);
+void hook_ItemStart(void *instance) {
+    old_ItemStart(instance);
+    if (instance != nullptr) {
+        void *itemTransform = *(void **)((uintptr_t)instance + 0x28);
+        if (itemTransform != nullptr) {
+            itemTransforms.push_back(itemTransform);
+        }
+    }
+}
 
 void (*old_FPSFixedUpdate)(void *instance);
 void hook_FPSFixedUpdate(void *instance) {
     if (instance == nullptr) {
         old_FPSFixedUpdate(instance);
         return;
+    }
+
+    if (teleportItemsTrigger) {
+        teleportItemsTrigger = false;
+        void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
+        void *cameraPivot = *(void **)((uintptr_t)instance + 0x38);
+
+        if (thisTransform != nullptr && cameraPivot != nullptr) {
+            void *nativePlayer = *(void **)((uintptr_t)thisTransform + 0x10);
+            void *nativeCam = *(void **)((uintptr_t)cameraPivot + 0x10);
+
+            if (nativePlayer != nullptr && nativeCam != nullptr) {
+                Vector3 playerPos = { 0.0f, 0.0f, 0.0f };
+                Transform_get_position_Injected(nativePlayer, &playerPos);
+
+                Quaternion q = { 0.0f, 0.0f, 0.0f, 1.0f };
+                Transform_get_rotation_Injected(nativeCam, &q);
+
+                float fwdX = 2.0f * (q.x * q.z + q.w * q.y);
+                float fwdZ = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
+
+                Vector3 dropPos = {
+                    playerPos.x + fwdX * 1.5f,
+                    playerPos.y + 0.5f,
+                    playerPos.z + fwdZ * 1.5f
+                };
+
+                for (size_t i = 0; i < itemTransforms.size(); i++) {
+                    void *tr = itemTransforms[i];
+                    if (tr != nullptr) {
+                        void *nativeItem = *(void **)((uintptr_t)tr + 0x10);
+                        if (nativeItem != nullptr) {
+                            Vector3 itemPos = dropPos;
+                            itemPos.y += (float)(i % 6) * 0.25f;
+                            Transform_set_position_Injected(nativeItem, &itemPos);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (superSpeed && !flyMode) {
@@ -67,7 +121,6 @@ void hook_FPSFixedUpdate(void *instance) {
         void *cameraPivot = *(void **)((uintptr_t)instance + 0x38);
         void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
 
-        // Полностью отключаем гравитацию и падение
         *(float *)((uintptr_t)instance + 0x84) = 0.0f;
         *(float *)((uintptr_t)instance + 0x88) = 0.0f;
         *(float *)((uintptr_t)instance + 0x8C) = 0.0f;
@@ -84,12 +137,10 @@ void hook_FPSFixedUpdate(void *instance) {
                 Quaternion q = { 0.0f, 0.0f, 0.0f, 1.0f };
                 Transform_get_rotation_Injected(nativeCam, &q);
 
-                // Вектор взгляда камеры (Forward) в 3D (вперёд + вверх/вниз)
                 float fwdX = 2.0f * (q.x * q.z + q.w * q.y);
                 float fwdY = 2.0f * (q.y * q.z - q.w * q.x);
                 float fwdZ = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
 
-                // Вектор вправо (Right) для стрейфа
                 float rightX = 1.0f - 2.0f * (q.y * q.y + q.z * q.z);
                 float rightY = 2.0f * (q.x * q.y + q.w * q.z);
                 float rightZ = 2.0f * (q.x * q.z - q.w * q.y);
@@ -99,7 +150,6 @@ void hook_FPSFixedUpdate(void *instance) {
 
                 float speed = (float)(flySpeed > 0 ? flySpeed : 6) * 0.03f;
 
-                // Летим строго туда, куда смотрит прицел (включая вверх/вниз) + стрейф
                 pos.x += (fwdX * joyY + rightX * joyX) * speed;
                 pos.y += (fwdY * joyY + rightY * joyX) * speed;
                 pos.z += (fwdZ * joyY + rightZ * joyX) * speed;
@@ -107,7 +157,7 @@ void hook_FPSFixedUpdate(void *instance) {
                 Transform_set_position_Injected(nativePlayer, &pos);
             }
         }
-        return; // Полный Noclip как в Garry's Mod: ни стен, ни пола, ни гравитации
+        return;
     }
 
     old_FPSFixedUpdate(instance);
@@ -134,6 +184,7 @@ void *hack_thread(void *) {
     gPatches.antiSpider = MemoryPatch::createWithHex(il2cppBase + 0x14E7C60, OBFUSCATE("C0 03 5F D6"));
 
     DobbyHook((void *)(il2cppBase + 0x14E5034), (void *)hook_FPSFixedUpdate, (void **)&old_FPSFixedUpdate);
+    DobbyHook((void *)(il2cppBase + 0x1524A38), (void *)hook_ItemStart, (void **)&old_ItemStart);
 #endif
 
     return nullptr;
@@ -148,11 +199,12 @@ jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
             OBFUSCATE("1_Toggle_Заморозка бабки"),
             OBFUSCATE("2_Toggle_Невидимость"),
             OBFUSCATE("3_Toggle_Отключить погоню"),
-            OBFUSCATE("Category_GMOD NOCLIP И СКОРОСТЬ"),
+            OBFUSCATE("Category_GMOD NOCLIP И ПРЕДМЕТЫ"),
             OBFUSCATE("4_Toggle_Noclip (Полёт как в GMod)"),
             OBFUSCATE("5_SeekBar_Скорость полёта_1_15"),
             OBFUSCATE("6_Toggle_Супер-скорость бега (x3)"),
             OBFUSCATE("7_Toggle_Анти-паук (Подвал)"),
+            OBFUSCATE("8_Button_Телепорт всех предметов ко мне"),
     };
 
     int Total_Feature = (sizeof features / sizeof features[0]);
@@ -208,6 +260,10 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
             antiSpider = boolean;
             if (antiSpider) gPatches.antiSpider.Modify();
             else gPatches.antiSpider.Restore();
+            break;
+        case 8:
+            teleportItemsTrigger = true;
+            Toast(env, obj, OBFUSCATE("Предметы телепортированы!"), ToastLength::LENGTH_SHORT);
             break;
     }
 }
