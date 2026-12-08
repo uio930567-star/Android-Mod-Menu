@@ -48,6 +48,7 @@ int flySpeed = 6;
 
 std::vector<void *> itemTransforms;
 
+void *(*Component_get_transform)(void *component);
 void (*Transform_get_position_Injected)(void *nativePtr, Vector3 *ret);
 void (*Transform_set_position_Injected)(void *nativePtr, Vector3 *value);
 void (*Transform_get_rotation_Injected)(void *nativePtr, Quaternion *ret);
@@ -55,8 +56,8 @@ void (*Transform_get_rotation_Injected)(void *nativePtr, Quaternion *ret);
 void (*old_ItemStart)(void *instance);
 void hook_ItemStart(void *instance) {
     old_ItemStart(instance);
-    if (instance != nullptr) {
-        void *itemTransform = *(void **)((uintptr_t)instance + 0x28);
+    if (instance != nullptr && Component_get_transform != nullptr) {
+        void *itemTransform = Component_get_transform(instance);
         if (itemTransform != nullptr) {
             itemTransforms.push_back(itemTransform);
         }
@@ -171,6 +172,7 @@ void *hack_thread(void *) {
     uintptr_t il2cppBase = getLibraryAddress(targetLibName);
 
 #if defined(__aarch64__)
+    Component_get_transform = (void *(*)(void *))(il2cppBase + 0x2A9BEA0);
     Transform_get_position_Injected = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAA10);
     Transform_set_position_Injected = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAADC);
     Transform_get_rotation_Injected = (void (*)(void *, Quaternion *))(il2cppBase + 0x2AAB138);
