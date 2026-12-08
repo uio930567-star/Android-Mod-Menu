@@ -1,6 +1,7 @@
 #include <list>
 #include <vector>
 #include <cstring>
+#include <cmath>
 #include <pthread.h>
 #include <thread>
 #include <jni.h>
@@ -40,10 +41,8 @@ bool superSpeed = false;
 bool antiSpider = false;
 int flySpeed = 5;
 
-// Указатели на нативные методы UnityEngine.Transform
-void (*Transform_get_position)(void *transform, Vector3 *ret);
-void (*Transform_set_position)(void *transform, Vector3 *value);
-void (*Transform_TransformDirection)(void *transform, Vector3 *direction, Vector3 *ret);
+void (*Transform_get_position_Injected)(void *nativePtr, Vector3 *ret);
+void (*Transform_set_position_Injected)(void *nativePtr, Vector3 *value);
 
 void (*old_FPSFixedUpdate)(void *instance);
 void hook_FPSFixedUpdate(void *instance) {
@@ -55,38 +54,50 @@ void hook_FPSFixedUpdate(void *instance) {
         }
 
         if (flyMode) {
-            // Полный Noclip-полёт через Transform (без коллизий и гравитации)
             void *joystick = *(void **)((uintptr_t)instance + 0x30);
-            void *cameraPivot = *(void **)((uintptr_t)instance + 0x38);
             void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
 
-            // Обнуляем физическую скорость и таймер падения
+            // Обнуляем физическую скорость и время в воздухе
             *(float *)((uintptr_t)instance + 0x84) = 0.0f;
             *(float *)((uintptr_t)instance + 0x88) = 0.0f;
             *(float *)((uintptr_t)instance + 0x8C) = 0.0f;
             *(float *)((uintptr_t)instance + 0xC0) = 0.0f;
 
-            if (joystick != nullptr && cameraPivot != nullptr && thisTransform != nullptr) {
+            if (joystick != nullptr && thisTransform != nullptr) {
+                void *nativeTransform = *(void **)((uintptr_t)thisTransform + 0x10);
                 float joyX = *(float *)((uintptr_t)joystick + 0x30);
                 float joyY = *(float *)((uintptr_t)joystick + 0x34);
 
-                if (joyX != 0.0f || joyY != 0.0f) {
-                    Vector3 inputVec = { joyX, 0.0f, joyY };
-                    Vector3 worldDir = { 0.0f, 0.0f, 0.0f };
-                    Transform_TransformDirection(cameraPivot, &inputVec, &worldDir);
+                if (nativeTransform != nullptr && (joyX != 0.0f || joyY != 0.0f)) {
+                    // Читаем углы взгляда камеры из currentEulerAngles (0x18C)
+                    float pitchDeg = *(float *)((uintptr_t)instance + 0x18C);
+                    float yawDeg = *(float *)((uintptr_t)instance + 0x190);
+
+                    float pitch = pitchDeg * 0.01745329f;
+                    float yaw = yawDeg * 0.01745329f;
+
+                    // Вектор вперёд по взгляду камеры (включая вверх/вниз!)
+                    float cosPitch = cosf(pitch);
+                    float fwdX = sinf(yaw) * cosPitch;
+                    float fwdY = -sinf(pitch);
+                    float fwdZ = cosf(yaw) * cosPitch;
+
+                    // Вектор вправо для стрейфа
+                    float rightX = cosf(yaw);
+                    float rightZ = -sinf(yaw);
 
                     Vector3 currentPos = { 0.0f, 0.0f, 0.0f };
-                    Transform_get_position(thisTransform, &currentPos);
+                    Transform_get_position_Injected(nativeTransform, &currentPos);
 
                     float speed = (float)(flySpeed > 0 ? flySpeed : 5) * 0.035f;
-                    currentPos.x += worldDir.x * speed;
-                    currentPos.y += worldDir.y * speed;
-                    currentPos.z += worldDir.z * speed;
+                    currentPos.x += (fwdX * joyY + rightX * joyX) * speed;
+                    currentPos.y += (fwdY * joyY) * speed;
+                    currentPos.z += (fwdZ * joyY + rightZ * joyX) * speed;
 
-                    Transform_set_position(thisTransform, &currentPos);
+                    Transform_set_position_Injected(nativeTransform, &currentPos);
                 }
             }
-            return; // Не вызываем стандартную физику и стены, пока включён Noclip-полёт!
+            return;
         }
     }
 
@@ -101,22 +112,17 @@ void *hack_thread(void *) {
     uintptr_t il2cppBase = getLibraryAddress(targetLibName);
 
 #if defined(__aarch64__)
-    // Методы UnityEngine.Transform для Noclip-полёта
-    Transform_get_position = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAA10);
-    Transform_set_position = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAADC);
-    Transform_TransformDirection = (void (*)(void *, Vector3 *, Vector3 *))(il2cppBase + 0x2AABF40);
+    Transform_get_position_Injected = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAA10);
+    Transform_set_position_Injected = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAADC);
 
-    // Базовые функции
     gPatches.godMode = MemoryPatch::createWithHex(il2cppBase + 0x145C468, OBFUSCATE("C0 03 5F D6"));
     gPatches.freezeGranny = MemoryPatch::createWithHex(il2cppBase + 0x1455230, OBFUSCATE("C0 03 5F D6"));
     gPatches.invisibility = MemoryPatch::createWithHex(il2cppBase + 0x14D8C8C, OBFUSCATE("C0 03 5F D6"));
     gPatches.noChase = MemoryPatch::createWithHex(il2cppBase + 0x145C4FC, OBFUSCATE("C0 03 5F D6"));
 
-    // Защита от падения с высоты и паука
     gPatches.noFallDamage = MemoryPatch::createWithHex(il2cppBase + 0x14E756C, OBFUSCATE("C0 03 5F D6"));
     gPatches.antiSpider = MemoryPatch::createWithHex(il2cppBase + 0x14E7C60, OBFUSCATE("C0 03 5F D6"));
 
-    // Хук на FPSControllerNEW.FixedUpdate()
     DobbyHook((void *)(il2cppBase + 0x14E5034), (void *)hook_FPSFixedUpdate, (void **)&old_FPSFixedUpdate);
 #endif
 
