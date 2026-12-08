@@ -37,6 +37,8 @@ bool feature2 = false;
 bool feature3 = false;
 bool feature4 = false;
 bool flyMode = false;
+bool flyUp = false;
+bool flyDown = false;
 bool superSpeed = false;
 bool antiSpider = false;
 int flySpeed = 5;
@@ -57,7 +59,6 @@ void hook_FPSFixedUpdate(void *instance) {
             void *joystick = *(void **)((uintptr_t)instance + 0x30);
             void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
 
-            // Обнуляем физическую скорость и время в воздухе
             *(float *)((uintptr_t)instance + 0x84) = 0.0f;
             *(float *)((uintptr_t)instance + 0x88) = 0.0f;
             *(float *)((uintptr_t)instance + 0x8C) = 0.0f;
@@ -68,31 +69,31 @@ void hook_FPSFixedUpdate(void *instance) {
                 float joyX = *(float *)((uintptr_t)joystick + 0x30);
                 float joyY = *(float *)((uintptr_t)joystick + 0x34);
 
-                if (nativeTransform != nullptr && (joyX != 0.0f || joyY != 0.0f)) {
-                    // Читаем углы взгляда камеры из currentEulerAngles (0x18C)
-                    float pitchDeg = *(float *)((uintptr_t)instance + 0x18C);
+                if (nativeTransform != nullptr && (joyX != 0.0f || joyY != 0.0f || flyUp || flyDown)) {
+                    // Угол поворота персонажа по горизонтали (yaw)
                     float yawDeg = *(float *)((uintptr_t)instance + 0x190);
-
-                    float pitch = pitchDeg * 0.01745329f;
                     float yaw = yawDeg * 0.01745329f;
 
-                    // Вектор вперёд по взгляду камеры (включая вверх/вниз!)
-                    float cosPitch = cosf(pitch);
-                    float fwdX = sinf(yaw) * cosPitch;
-                    float fwdY = -sinf(pitch);
-                    float fwdZ = cosf(yaw) * cosPitch;
+                    // Исправленные оси под ориентацию игрока в Granny (сдвиг 90°)
+                    float fwdX = cosf(yaw);
+                    float fwdZ = -sinf(yaw);
 
-                    // Вектор вправо для стрейфа
-                    float rightX = cosf(yaw);
-                    float rightZ = -sinf(yaw);
+                    float rightX = sinf(yaw);
+                    float rightZ = cosf(yaw);
 
                     Vector3 currentPos = { 0.0f, 0.0f, 0.0f };
                     Transform_get_position_Injected(nativeTransform, &currentPos);
 
                     float speed = (float)(flySpeed > 0 ? flySpeed : 5) * 0.035f;
                     currentPos.x += (fwdX * joyY + rightX * joyX) * speed;
-                    currentPos.y += (fwdY * joyY) * speed;
                     currentPos.z += (fwdZ * joyY + rightZ * joyX) * speed;
+
+                    if (flyUp) {
+                        currentPos.y += speed;
+                    }
+                    if (flyDown) {
+                        currentPos.y -= speed;
+                    }
 
                     Transform_set_position_Injected(nativeTransform, &currentPos);
                 }
@@ -140,9 +141,11 @@ jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
             OBFUSCATE("3_Toggle_Отключить погоню"),
             OBFUSCATE("Category_ПЕРЕДВИЖЕНИЕ И ПОЛЁТ"),
             OBFUSCATE("4_Toggle_Полёт сквозь стены (Noclip)"),
-            OBFUSCATE("5_SeekBar_Скорость полёта_1_15"),
-            OBFUSCATE("6_Toggle_Супер-скорость бега (x3)"),
-            OBFUSCATE("7_Toggle_Анти-паук (Подвал)"),
+            OBFUSCATE("5_Toggle_Подниматься вверх"),
+            OBFUSCATE("6_Toggle_Опускаться вниз"),
+            OBFUSCATE("7_SeekBar_Скорость полёта_1_15"),
+            OBFUSCATE("8_Toggle_Супер-скорость бега (x3)"),
+            OBFUSCATE("9_Toggle_Анти-паук (Подвал)"),
     };
 
     int Total_Feature = (sizeof features / sizeof features[0]);
@@ -186,15 +189,26 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
             if (flyMode) {
                 gPatches.noFallDamage.Modify();
                 Toast(env, obj, OBFUSCATE("Noclip Fly: ON!"), ToastLength::LENGTH_SHORT);
+            } else {
+                flyUp = false;
+                flyDown = false;
             }
             break;
         case 5:
-            flySpeed = value;
+            flyUp = boolean;
+            if (flyUp) flyDown = false;
             break;
         case 6:
-            superSpeed = boolean;
+            flyDown = boolean;
+            if (flyDown) flyUp = false;
             break;
         case 7:
+            flySpeed = value;
+            break;
+        case 8:
+            superSpeed = boolean;
+            break;
+        case 9:
             antiSpider = boolean;
             if (antiSpider) gPatches.antiSpider.Modify();
             else gPatches.antiSpider.Restore();
