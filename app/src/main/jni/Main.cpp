@@ -43,7 +43,7 @@ bool feature4 = false;
 bool flyMode = false;
 bool superSpeed = false;
 bool antiSpider = false;
-int flySpeed = 5;
+int flySpeed = 6;
 
 void (*Transform_get_position_Injected)(void *nativePtr, Vector3 *ret);
 void (*Transform_set_position_Injected)(void *nativePtr, Vector3 *value);
@@ -51,58 +51,63 @@ void (*Transform_get_rotation_Injected)(void *nativePtr, Quaternion *ret);
 
 void (*old_FPSFixedUpdate)(void *instance);
 void hook_FPSFixedUpdate(void *instance) {
-    if (instance != nullptr) {
-        if (superSpeed && !flyMode) {
-            *(float *)((uintptr_t)instance + 0x40) = 14.0f; // forwardSpeed
-            *(float *)((uintptr_t)instance + 0x44) = 12.0f; // backwardSpeed
-            *(float *)((uintptr_t)instance + 0x48) = 12.0f; // sidestepSpeed
-        }
+    if (instance == nullptr) {
+        old_FPSFixedUpdate(instance);
+        return;
+    }
 
-        if (flyMode) {
-            void *joystick = *(void **)((uintptr_t)instance + 0x30);
-            void *cameraPivot = *(void **)((uintptr_t)instance + 0x38);
-            void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
+    if (superSpeed && !flyMode) {
+        *(float *)((uintptr_t)instance + 0x40) = 14.0f;
+        *(float *)((uintptr_t)instance + 0x44) = 12.0f;
+        *(float *)((uintptr_t)instance + 0x48) = 12.0f;
+    }
 
-            // Обнуляем гравитацию, инерцию и таймер падения
-            *(float *)((uintptr_t)instance + 0x84) = 0.0f;
-            *(float *)((uintptr_t)instance + 0x88) = 0.0f;
-            *(float *)((uintptr_t)instance + 0x8C) = 0.0f;
-            *(float *)((uintptr_t)instance + 0xC0) = 0.0f;
+    if (flyMode) {
+        void *joystick = *(void **)((uintptr_t)instance + 0x30);
+        void *cameraPivot = *(void **)((uintptr_t)instance + 0x38);
+        void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
 
-            if (joystick != nullptr && cameraPivot != nullptr && thisTransform != nullptr) {
-                void *nativePlayer = *(void **)((uintptr_t)thisTransform + 0x10);
-                void *nativeCam = *(void **)((uintptr_t)cameraPivot + 0x10);
+        // Полностью отключаем гравитацию и падение
+        *(float *)((uintptr_t)instance + 0x84) = 0.0f;
+        *(float *)((uintptr_t)instance + 0x88) = 0.0f;
+        *(float *)((uintptr_t)instance + 0x8C) = 0.0f;
+        *(float *)((uintptr_t)instance + 0xC0) = 0.0f;
 
-                float joyX = *(float *)((uintptr_t)joystick + 0x30);
-                float joyY = *(float *)((uintptr_t)joystick + 0x34);
+        if (joystick != nullptr && cameraPivot != nullptr && thisTransform != nullptr) {
+            void *nativePlayer = *(void **)((uintptr_t)thisTransform + 0x10);
+            void *nativeCam = *(void **)((uintptr_t)cameraPivot + 0x10);
 
-                if (nativePlayer != nullptr && nativeCam != nullptr && (joyX != 0.0f || joyY != 0.0f)) {
-                    Quaternion q = { 0.0f, 0.0f, 0.0f, 1.0f };
-                    Transform_get_rotation_Injected(nativeCam, &q);
+            float joyX = *(float *)((uintptr_t)joystick + 0x30);
+            float joyY = *(float *)((uintptr_t)joystick + 0x34);
 
-                    // Направление взгляда камеры (Forward) в 3D (вперёд + вверх/вниз)
-                    float fwdX = 2.0f * (q.x * q.z + q.w * q.y);
-                    float fwdY = 2.0f * (q.y * q.z - q.w * q.x);
-                    float fwdZ = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
+            if (nativePlayer != nullptr && nativeCam != nullptr && (fabsf(joyX) > 0.01f || fabsf(joyY) > 0.01f)) {
+                Quaternion q = { 0.0f, 0.0f, 0.0f, 1.0f };
+                Transform_get_rotation_Injected(nativeCam, &q);
 
-                    // Направление вправо от камеры (Right) для стрейфа
-                    float rightX = 1.0f - 2.0f * (q.y * q.y + q.z * q.z);
-                    float rightY = 2.0f * (q.x * q.y + q.w * q.z);
-                    float rightZ = 2.0f * (q.x * q.z - q.w * q.y);
+                // Вектор взгляда камеры (Forward) в 3D (вперёд + вверх/вниз)
+                float fwdX = 2.0f * (q.x * q.z + q.w * q.y);
+                float fwdY = 2.0f * (q.y * q.z - q.w * q.x);
+                float fwdZ = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
 
-                    Vector3 currentPos = { 0.0f, 0.0f, 0.0f };
-                    Transform_get_position_Injected(nativePlayer, &currentPos);
+                // Вектор вправо (Right) для стрейфа
+                float rightX = 1.0f - 2.0f * (q.y * q.y + q.z * q.z);
+                float rightY = 2.0f * (q.x * q.y + q.w * q.z);
+                float rightZ = 2.0f * (q.x * q.z - q.w * q.y);
 
-                    float speed = (float)(flySpeed > 0 ? flySpeed : 5) * 0.035f;
-                    currentPos.x += (fwdX * joyY + rightX * joyX) * speed;
-                    currentPos.y += (fwdY * joyY + rightY * joyX) * speed;
-                    currentPos.z += (fwdZ * joyY + rightZ * joyX) * speed;
+                Vector3 pos = { 0.0f, 0.0f, 0.0f };
+                Transform_get_position_Injected(nativePlayer, &pos);
 
-                    Transform_set_position_Injected(nativePlayer, &currentPos);
-                }
+                float speed = (float)(flySpeed > 0 ? flySpeed : 6) * 0.03f;
+
+                // Летим строго туда, куда смотрит прицел (включая вверх/вниз) + стрейф
+                pos.x += (fwdX * joyY + rightX * joyX) * speed;
+                pos.y += (fwdY * joyY + rightY * joyX) * speed;
+                pos.z += (fwdZ * joyY + rightZ * joyX) * speed;
+
+                Transform_set_position_Injected(nativePlayer, &pos);
             }
-            return; // Пропускаем CharacterController и стены — полный Noclip сквозь всё!
         }
+        return; // Полный Noclip как в Garry's Mod: ни стен, ни пола, ни гравитации
     }
 
     old_FPSFixedUpdate(instance);
@@ -143,8 +148,8 @@ jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
             OBFUSCATE("1_Toggle_Заморозка бабки"),
             OBFUSCATE("2_Toggle_Невидимость"),
             OBFUSCATE("3_Toggle_Отключить погоню"),
-            OBFUSCATE("Category_ПЕРЕДВИЖЕНИЕ И ПОЛЁТ"),
-            OBFUSCATE("4_Toggle_Полёт сквозь стены (Noclip)"),
+            OBFUSCATE("Category_GMOD NOCLIP И СКОРОСТЬ"),
+            OBFUSCATE("4_Toggle_Noclip (Полёт как в GMod)"),
             OBFUSCATE("5_SeekBar_Скорость полёта_1_15"),
             OBFUSCATE("6_Toggle_Супер-скорость бега (x3)"),
             OBFUSCATE("7_Toggle_Анти-паук (Подвал)"),
@@ -190,7 +195,7 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
             flyMode = boolean;
             if (flyMode) {
                 gPatches.noFallDamage.Modify();
-                Toast(env, obj, OBFUSCATE("Noclip Fly: ON!"), ToastLength::LENGTH_SHORT);
+                Toast(env, obj, OBFUSCATE("GMod Noclip: ON!"), ToastLength::LENGTH_SHORT);
             }
             break;
         case 5:
