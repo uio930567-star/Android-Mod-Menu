@@ -18,6 +18,10 @@
 
 #define targetLibName OBFUSCATE("libil2cpp.so")
 
+struct Vector3 {
+    float x, y, z;
+};
+
 struct MemPatches {
     MemoryPatch godMode;
     MemoryPatch freezeGranny;
@@ -34,29 +38,59 @@ bool feature4 = false;
 bool flyMode = false;
 bool superSpeed = false;
 bool antiSpider = false;
-int flyVertical = 0;
+int flySpeed = 5;
+
+// Указатели на нативные методы UnityEngine.Transform
+void (*Transform_get_position)(void *transform, Vector3 *ret);
+void (*Transform_set_position)(void *transform, Vector3 *value);
+void (*Transform_TransformDirection)(void *transform, Vector3 *direction, Vector3 *ret);
 
 void (*old_FPSFixedUpdate)(void *instance);
 void hook_FPSFixedUpdate(void *instance) {
     if (instance != nullptr) {
-        if (superSpeed) {
+        if (superSpeed && !flyMode) {
             *(float *)((uintptr_t)instance + 0x40) = 14.0f; // forwardSpeed
             *(float *)((uintptr_t)instance + 0x44) = 12.0f; // backwardSpeed
             *(float *)((uintptr_t)instance + 0x48) = 12.0f; // sidestepSpeed
         }
+
         if (flyMode) {
-            *(float *)((uintptr_t)instance + 0x50) = 1.0f; // inAirMultiplier (руление в воздухе)
-            *(float *)((uintptr_t)instance + 0xC0) = 0.0f; // timeInAir = 0 (не засчитывает падение)
+            // Полный Noclip-полёт через Transform (без коллизий и гравитации)
+            void *joystick = *(void **)((uintptr_t)instance + 0x30);
+            void *cameraPivot = *(void **)((uintptr_t)instance + 0x38);
+            void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
+
+            // Обнуляем физическую скорость и таймер падения
+            *(float *)((uintptr_t)instance + 0x84) = 0.0f;
+            *(float *)((uintptr_t)instance + 0x88) = 0.0f;
+            *(float *)((uintptr_t)instance + 0x8C) = 0.0f;
+            *(float *)((uintptr_t)instance + 0xC0) = 0.0f;
+
+            if (joystick != nullptr && cameraPivot != nullptr && thisTransform != nullptr) {
+                float joyX = *(float *)((uintptr_t)joystick + 0x30);
+                float joyY = *(float *)((uintptr_t)joystick + 0x34);
+
+                if (joyX != 0.0f || joyY != 0.0f) {
+                    Vector3 inputVec = { joyX, 0.0f, joyY };
+                    Vector3 worldDir = { 0.0f, 0.0f, 0.0f };
+                    Transform_TransformDirection(cameraPivot, &inputVec, &worldDir);
+
+                    Vector3 currentPos = { 0.0f, 0.0f, 0.0f };
+                    Transform_get_position(thisTransform, &currentPos);
+
+                    float speed = (float)(flySpeed > 0 ? flySpeed : 5) * 0.035f;
+                    currentPos.x += worldDir.x * speed;
+                    currentPos.y += worldDir.y * speed;
+                    currentPos.z += worldDir.z * speed;
+
+                    Transform_set_position(thisTransform, &currentPos);
+                }
+            }
+            return; // Не вызываем стандартную физику и стены, пока включён Noclip-полёт!
         }
     }
 
     old_FPSFixedUpdate(instance);
-
-    if (instance != nullptr && flyMode) {
-        // Перезаписываем вертикальную скорость velocity.y ПОСЛЕ расчёта гравитации
-        *(float *)((uintptr_t)instance + 0x88) = (float)flyVertical;
-        *(float *)((uintptr_t)instance + 0xC0) = 0.0f;
-    }
 }
 
 void *hack_thread(void *) {
@@ -67,19 +101,22 @@ void *hack_thread(void *) {
     uintptr_t il2cppBase = getLibraryAddress(targetLibName);
 
 #if defined(__aarch64__)
-    // Старые проверенные патчи
+    // Методы UnityEngine.Transform для Noclip-полёта
+    Transform_get_position = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAA10);
+    Transform_set_position = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAADC);
+    Transform_TransformDirection = (void (*)(void *, Vector3 *, Vector3 *))(il2cppBase + 0x2AABF40);
+
+    // Базовые функции
     gPatches.godMode = MemoryPatch::createWithHex(il2cppBase + 0x145C468, OBFUSCATE("C0 03 5F D6"));
     gPatches.freezeGranny = MemoryPatch::createWithHex(il2cppBase + 0x1455230, OBFUSCATE("C0 03 5F D6"));
     gPatches.invisibility = MemoryPatch::createWithHex(il2cppBase + 0x14D8C8C, OBFUSCATE("C0 03 5F D6"));
     gPatches.noChase = MemoryPatch::createWithHex(il2cppBase + 0x145C4FC, OBFUSCATE("C0 03 5F D6"));
 
-    // Защита от падения с высоты — FPSControllerNEW.PlayerLandBad()
+    // Защита от падения с высоты и паука
     gPatches.noFallDamage = MemoryPatch::createWithHex(il2cppBase + 0x14E756C, OBFUSCATE("C0 03 5F D6"));
-
-    // Анти-паук — FPSControllerNEW.PlayerGetsCaughtSpider()
     gPatches.antiSpider = MemoryPatch::createWithHex(il2cppBase + 0x14E7C60, OBFUSCATE("C0 03 5F D6"));
 
-    // Хук на FPSControllerNEW.FixedUpdate() для полёта и супер-скорости
+    // Хук на FPSControllerNEW.FixedUpdate()
     DobbyHook((void *)(il2cppBase + 0x14E5034), (void *)hook_FPSFixedUpdate, (void **)&old_FPSFixedUpdate);
 #endif
 
@@ -96,9 +133,9 @@ jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
             OBFUSCATE("2_Toggle_Невидимость"),
             OBFUSCATE("3_Toggle_Отключить погоню"),
             OBFUSCATE("Category_ПЕРЕДВИЖЕНИЕ И ПОЛЁТ"),
-            OBFUSCATE("4_Toggle_Полёт по карте (Fly)"),
-            OBFUSCATE("5_SeekBar_Высота полёта (Вниз / Стоп / Вверх)_-10_10"),
-            OBFUSCATE("6_Toggle_Супер-скорость (x3)"),
+            OBFUSCATE("4_Toggle_Полёт сквозь стены (Noclip)"),
+            OBFUSCATE("5_SeekBar_Скорость полёта_1_15"),
+            OBFUSCATE("6_Toggle_Супер-скорость бега (x3)"),
             OBFUSCATE("7_Toggle_Анти-паук (Подвал)"),
     };
 
@@ -142,13 +179,11 @@ void Changes(JNIEnv *env, jclass clazz, jobject obj,
             flyMode = boolean;
             if (flyMode) {
                 gPatches.noFallDamage.Modify();
-                Toast(env, obj, OBFUSCATE("Fly Mode: ON!"), ToastLength::LENGTH_SHORT);
-            } else {
-                flyVertical = 0;
+                Toast(env, obj, OBFUSCATE("Noclip Fly: ON!"), ToastLength::LENGTH_SHORT);
             }
             break;
         case 5:
-            flyVertical = value;
+            flySpeed = value;
             break;
         case 6:
             superSpeed = boolean;
