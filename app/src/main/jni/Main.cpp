@@ -33,30 +33,36 @@ bool hasPos = false;
 void (*GetPos)(void *, Vector3 *);
 void (*SetPos)(void *, Vector3 *);
 void (*GetRot)(void *, Quaternion *);
+void *(*GO_GetTransform)(void *gameObject);
+void (*GO_SetActive)(void *gameObject, bool active);
 
 void (*old_PickUpUpdate)(void *instance);
 void hook_PickUpUpdate(void *instance) {
     if (instance && tpItems && hasPos) {
         tpItems = false;
-        // Только 100% проверенные поля Transform из dump.cs!
-        const uintptr_t offs[] = {
-            0x1F0, 0x200, 0x210, 0x220, 0x230,
-            0x388, 0x398, 0x3A8, 0x3B8, 0x3D0,
-            0x3E8, 0x3F8, 0x408, 0x428, 0x450,
-            0x478, 0x488, 0x498, 0x4A8, 0x4B8,
-            0x4E8, 0x4F8, 0x518, 0x528, 0x540,
-            0x550, 0x870, 0x880, 0x890, 0x8A0
+        // Настоящие GameObject предметов (на 8 байт раньше spawnPoint'ов!)
+        const uintptr_t goOffs[] = {
+            0x1E8, 0x1F8, 0x208, 0x218, 0x228,
+            0x380, 0x390, 0x3A0, 0x3B0, 0x3C8,
+            0x3E0, 0x3F0, 0x400, 0x420, 0x448,
+            0x470, 0x480, 0x490, 0x4A0, 0x4B0,
+            0x4E0, 0x4F0, 0x510, 0x520, 0x538,
+            0x548, 0x868, 0x878, 0x888, 0x898
         };
         Vector3 base = { pPos.x + pFwd.x * 1.4f, pPos.y + 0.4f, pPos.z + pFwd.z * 1.4f };
         int c = 0;
         for (int i = 0; i < 30; i++) {
-            uintptr_t tr = *(uintptr_t *)((uintptr_t)instance + offs[i]);
-            if (tr > 0x10000000ULL && tr < 0x8000000000ULL) {
-                uintptr_t nat = *(uintptr_t *)(tr + 0x10);
-                if (nat > 0x10000000ULL && nat < 0x8000000000ULL) {
-                    Vector3 t = { base.x + ((c % 5) - 2) * 0.25f, base.y + ((c / 5) % 4) * 0.25f, base.z };
-                    SetPos((void *)nat, &t);
-                    c++;
+            uintptr_t go = *(uintptr_t *)((uintptr_t)instance + goOffs[i]);
+            if (go > 0x10000000ULL && go < 0x8000000000ULL) {
+                GO_SetActive((void *)go, true);
+                uintptr_t tr = (uintptr_t)GO_GetTransform((void *)go);
+                if (tr > 0x10000000ULL && tr < 0x8000000000ULL) {
+                    uintptr_t nat = *(uintptr_t *)(tr + 0x10);
+                    if (nat > 0x10000000ULL && nat < 0x8000000000ULL) {
+                        Vector3 t = { base.x + ((c % 5) - 2) * 0.25f, base.y + ((c / 5) % 4) * 0.25f, base.z };
+                        SetPos((void *)nat, &t);
+                        c++;
+                    }
                 }
             }
         }
@@ -122,6 +128,8 @@ void *hack_thread(void *) {
     GetPos = (void (*)(void *, Vector3 *))(base + 0x2AAAA10);
     SetPos = (void (*)(void *, Vector3 *))(base + 0x2AAAADC);
     GetRot = (void (*)(void *, Quaternion *))(base + 0x2AAB138);
+    GO_GetTransform = (void *(*)(void *))(base + 0x2A9F7A4);
+    GO_SetActive = (void (*)(void *, bool))(base + 0x2A9F9D4);
     pGod = MemoryPatch::createWithHex(base + 0x145C468, OBFUSCATE("C0 03 5F D6"));
     pFreeze = MemoryPatch::createWithHex(base + 0x1455230, OBFUSCATE("C0 03 5F D6"));
     pInvis = MemoryPatch::createWithHex(base + 0x14D8C8C, OBFUSCATE("C0 03 5F D6"));
