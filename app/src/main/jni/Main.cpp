@@ -19,254 +19,150 @@
 
 #define targetLibName OBFUSCATE("libil2cpp.so")
 
-struct Vector3 {
-    float x, y, z;
-};
+struct Vector3 { float x, y, z; };
+struct Quaternion { float x, y, z, w; };
 
-struct Quaternion {
-    float x, y, z, w;
-};
-
-struct MemPatches {
-    MemoryPatch godMode;
-    MemoryPatch freezeGranny;
-    MemoryPatch invisibility;
-    MemoryPatch noChase;
-    MemoryPatch noFallDamage;
-    MemoryPatch antiSpider;
-} gPatches;
-
-bool feature1 = false;
-bool feature2 = false;
-bool feature3 = false;
-bool feature4 = false;
-bool flyMode = false;
-bool superSpeed = false;
-bool antiSpider = false;
-bool teleportItemsTrigger = false;
+MemoryPatch pGod, pFreeze, pInvis, pNoChase, pNoFall, pNoSpider;
+bool fGod = false, fFreeze = false, fInvis = false, fNoChase = false;
+bool flyMode = false, superSpeed = false, antiSpider = false, tpItems = false;
 int flySpeed = 6;
 
-std::vector<void *> itemTransforms;
+Vector3 pPos = {0, 0, 0}, pFwd = {0, 0, 1};
+bool hasPos = false;
 
-void *(*Component_get_transform)(void *component);
-void (*Transform_get_position_Injected)(void *nativePtr, Vector3 *ret);
-void (*Transform_set_position_Injected)(void *nativePtr, Vector3 *value);
-void (*Transform_get_rotation_Injected)(void *nativePtr, Quaternion *ret);
+void (*GetPos)(void *, Vector3 *);
+void (*SetPos)(void *, Vector3 *);
+void (*GetRot)(void *, Quaternion *);
 
-void (*old_ItemStart)(void *instance);
-void hook_ItemStart(void *instance) {
-    old_ItemStart(instance);
-    if (instance != nullptr && Component_get_transform != nullptr) {
-        void *itemTransform = Component_get_transform(instance);
-        if (itemTransform != nullptr) {
-            itemTransforms.push_back(itemTransform);
-        }
-    }
-}
-
-void (*old_FPSFixedUpdate)(void *instance);
-void hook_FPSFixedUpdate(void *instance) {
-    if (instance == nullptr) {
-        old_FPSFixedUpdate(instance);
-        return;
-    }
-
-    if (teleportItemsTrigger) {
-        teleportItemsTrigger = false;
-        void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
-        void *cameraPivot = *(void **)((uintptr_t)instance + 0x38);
-
-        if (thisTransform != nullptr && cameraPivot != nullptr) {
-            void *nativePlayer = *(void **)((uintptr_t)thisTransform + 0x10);
-            void *nativeCam = *(void **)((uintptr_t)cameraPivot + 0x10);
-
-            if (nativePlayer != nullptr && nativeCam != nullptr) {
-                Vector3 playerPos = { 0.0f, 0.0f, 0.0f };
-                Transform_get_position_Injected(nativePlayer, &playerPos);
-
-                Quaternion q = { 0.0f, 0.0f, 0.0f, 1.0f };
-                Transform_get_rotation_Injected(nativeCam, &q);
-
-                float fwdX = 2.0f * (q.x * q.z + q.w * q.y);
-                float fwdZ = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
-
-                Vector3 dropPos = {
-                    playerPos.x + fwdX * 1.5f,
-                    playerPos.y + 0.5f,
-                    playerPos.z + fwdZ * 1.5f
-                };
-
-                for (size_t i = 0; i < itemTransforms.size(); i++) {
-                    void *tr = itemTransforms[i];
-                    if (tr != nullptr) {
-                        void *nativeItem = *(void **)((uintptr_t)tr + 0x10);
-                        if (nativeItem != nullptr) {
-                            Vector3 itemPos = dropPos;
-                            itemPos.y += (float)(i % 6) * 0.25f;
-                            Transform_set_position_Injected(nativeItem, &itemPos);
-                        }
-                    }
+void (*old_PickUpUpdate)(void *instance);
+void hook_PickUpUpdate(void *instance) {
+    if (instance && tpItems && hasPos) {
+        tpItems = false;
+        const uintptr_t offs[] = {
+            0x1F0, 0x200, 0x210, 0x220, 0x230, 0x240, 0x250, 0x260, 0x270, 0x280,
+            0x290, 0x2A0, 0x2B0, 0x2C0, 0x2D0, 0x2E0, 0x2F0, 0x300, 0x310, 0x320,
+            0x330, 0x340, 0x350, 0x360, 0x370, 0x388, 0x398, 0x3A8, 0x3B8, 0x3D0,
+            0x3E8, 0x3F8, 0x408, 0x428, 0x450, 0x478, 0x488, 0x498, 0x4A8, 0x4B8,
+            0x4E8, 0x4F8, 0x518, 0x528, 0x540, 0x550, 0x870, 0x880, 0x890, 0x8A0
+        };
+        Vector3 base = { pPos.x + pFwd.x * 1.4f, pPos.y + 0.4f, pPos.z + pFwd.z * 1.4f };
+        int c = 0;
+        for (int i = 0; i < 50; i++) {
+            void *tr = *(void **)((uintptr_t)instance + offs[i]);
+            if (tr) {
+                void *nat = *(void **)((uintptr_t)tr + 0x10);
+                if (nat) {
+                    Vector3 t = { base.x + ((c % 5) - 2) * 0.25f, base.y + ((c / 5) % 4) * 0.25f, base.z };
+                    SetPos(nat, &t);
+                    c++;
                 }
             }
         }
     }
+    old_PickUpUpdate(instance);
+}
 
+void (*old_FPSFixedUpdate)(void *instance);
+void hook_FPSFixedUpdate(void *instance) {
+    if (!instance) { old_FPSFixedUpdate(instance); return; }
+    void *cam = *(void **)((uintptr_t)instance + 0x38);
+    void *tr = *(void **)((uintptr_t)instance + 0x68);
+    if (tr && cam) {
+        void *nPl = *(void **)((uintptr_t)tr + 0x10);
+        void *nCam = *(void **)((uintptr_t)cam + 0x10);
+        if (nPl && nCam) {
+            GetPos(nPl, &pPos);
+            Quaternion q = {0, 0, 0, 1};
+            GetRot(nCam, &q);
+            pFwd = { 2*(q.x*q.z + q.w*q.y), 2*(q.y*q.z - q.w*q.x), 1 - 2*(q.x*q.x + q.y*q.y) };
+            hasPos = true;
+        }
+    }
     if (superSpeed && !flyMode) {
         *(float *)((uintptr_t)instance + 0x40) = 14.0f;
         *(float *)((uintptr_t)instance + 0x44) = 12.0f;
         *(float *)((uintptr_t)instance + 0x48) = 12.0f;
     }
-
     if (flyMode) {
-        void *joystick = *(void **)((uintptr_t)instance + 0x30);
-        void *cameraPivot = *(void **)((uintptr_t)instance + 0x38);
-        void *thisTransform = *(void **)((uintptr_t)instance + 0x68);
-
+        void *joy = *(void **)((uintptr_t)instance + 0x30);
         *(float *)((uintptr_t)instance + 0x84) = 0.0f;
         *(float *)((uintptr_t)instance + 0x88) = 0.0f;
         *(float *)((uintptr_t)instance + 0x8C) = 0.0f;
         *(float *)((uintptr_t)instance + 0xC0) = 0.0f;
-
-        if (joystick != nullptr && cameraPivot != nullptr && thisTransform != nullptr) {
-            void *nativePlayer = *(void **)((uintptr_t)thisTransform + 0x10);
-            void *nativeCam = *(void **)((uintptr_t)cameraPivot + 0x10);
-
-            float joyX = *(float *)((uintptr_t)joystick + 0x30);
-            float joyY = *(float *)((uintptr_t)joystick + 0x34);
-
-            if (nativePlayer != nullptr && nativeCam != nullptr && (fabsf(joyX) > 0.01f || fabsf(joyY) > 0.01f)) {
-                Quaternion q = { 0.0f, 0.0f, 0.0f, 1.0f };
-                Transform_get_rotation_Injected(nativeCam, &q);
-
-                float fwdX = 2.0f * (q.x * q.z + q.w * q.y);
-                float fwdY = 2.0f * (q.y * q.z - q.w * q.x);
-                float fwdZ = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
-
-                float rightX = 1.0f - 2.0f * (q.y * q.y + q.z * q.z);
-                float rightY = 2.0f * (q.x * q.y + q.w * q.z);
-                float rightZ = 2.0f * (q.x * q.z - q.w * q.y);
-
-                Vector3 pos = { 0.0f, 0.0f, 0.0f };
-                Transform_get_position_Injected(nativePlayer, &pos);
-
-                float speed = (float)(flySpeed > 0 ? flySpeed : 6) * 0.03f;
-
-                pos.x += (fwdX * joyY + rightX * joyX) * speed;
-                pos.y += (fwdY * joyY + rightY * joyX) * speed;
-                pos.z += (fwdZ * joyY + rightZ * joyX) * speed;
-
-                Transform_set_position_Injected(nativePlayer, &pos);
+        if (joy && cam && tr) {
+            void *nPl = *(void **)((uintptr_t)tr + 0x10);
+            void *nCam = *(void **)((uintptr_t)cam + 0x10);
+            float jX = *(float *)((uintptr_t)joy + 0x30);
+            float jY = *(float *)((uintptr_t)joy + 0x34);
+            if (nPl && nCam && (fabsf(jX) > 0.01f || fabsf(jY) > 0.01f)) {
+                Quaternion q = {0, 0, 0, 1};
+                GetRot(nCam, &q);
+                Vector3 f = { 2*(q.x*q.z + q.w*q.y), 2*(q.y*q.z - q.w*q.x), 1 - 2*(q.x*q.x + q.y*q.y) };
+                Vector3 r = { 1 - 2*(q.y*q.y + q.z*q.z), 2*(q.x*q.y + q.w*q.z), 2*(q.x*q.z - q.w*q.y) };
+                Vector3 pos = {0, 0, 0};
+                GetPos(nPl, &pos);
+                float sp = (float)(flySpeed > 0 ? flySpeed : 6) * 0.03f;
+                pos.x += (f.x * jY + r.x * jX) * sp;
+                pos.y += (f.y * jY + r.y * jX) * sp;
+                pos.z += (f.z * jY + r.z * jX) * sp;
+                SetPos(nPl, &pos);
             }
         }
         return;
     }
-
     old_FPSFixedUpdate(instance);
 }
 
 void *hack_thread(void *) {
-    do {
-        sleep(1);
-    } while (!isLibraryLoaded(targetLibName));
-
-    uintptr_t il2cppBase = getLibraryAddress(targetLibName);
-
+    do { sleep(1); } while (!isLibraryLoaded(targetLibName));
+    uintptr_t base = getLibraryAddress(targetLibName);
 #if defined(__aarch64__)
-    Component_get_transform = (void *(*)(void *))(il2cppBase + 0x2A9BEA0);
-    Transform_get_position_Injected = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAA10);
-    Transform_set_position_Injected = (void (*)(void *, Vector3 *))(il2cppBase + 0x2AAAADC);
-    Transform_get_rotation_Injected = (void (*)(void *, Quaternion *))(il2cppBase + 0x2AAB138);
-
-    gPatches.godMode = MemoryPatch::createWithHex(il2cppBase + 0x145C468, OBFUSCATE("C0 03 5F D6"));
-    gPatches.freezeGranny = MemoryPatch::createWithHex(il2cppBase + 0x1455230, OBFUSCATE("C0 03 5F D6"));
-    gPatches.invisibility = MemoryPatch::createWithHex(il2cppBase + 0x14D8C8C, OBFUSCATE("C0 03 5F D6"));
-    gPatches.noChase = MemoryPatch::createWithHex(il2cppBase + 0x145C4FC, OBFUSCATE("C0 03 5F D6"));
-
-    gPatches.noFallDamage = MemoryPatch::createWithHex(il2cppBase + 0x14E756C, OBFUSCATE("C0 03 5F D6"));
-    gPatches.antiSpider = MemoryPatch::createWithHex(il2cppBase + 0x14E7C60, OBFUSCATE("C0 03 5F D6"));
-
-    DobbyHook((void *)(il2cppBase + 0x14E5034), (void *)hook_FPSFixedUpdate, (void **)&old_FPSFixedUpdate);
-    DobbyHook((void *)(il2cppBase + 0x1524A38), (void *)hook_ItemStart, (void **)&old_ItemStart);
+    GetPos = (void (*)(void *, Vector3 *))(base + 0x2AAAA10);
+    SetPos = (void (*)(void *, Vector3 *))(base + 0x2AAAADC);
+    GetRot = (void (*)(void *, Quaternion *))(base + 0x2AAB138);
+    pGod = MemoryPatch::createWithHex(base + 0x145C468, OBFUSCATE("C0 03 5F D6"));
+    pFreeze = MemoryPatch::createWithHex(base + 0x1455230, OBFUSCATE("C0 03 5F D6"));
+    pInvis = MemoryPatch::createWithHex(base + 0x14D8C8C, OBFUSCATE("C0 03 5F D6"));
+    pNoChase = MemoryPatch::createWithHex(base + 0x145C4FC, OBFUSCATE("C0 03 5F D6"));
+    pNoFall = MemoryPatch::createWithHex(base + 0x14E756C, OBFUSCATE("C0 03 5F D6"));
+    pNoSpider = MemoryPatch::createWithHex(base + 0x14E7C60, OBFUSCATE("C0 03 5F D6"));
+    DobbyHook((void *)(base + 0x14E5034), (void *)hook_FPSFixedUpdate, (void **)&old_FPSFixedUpdate);
+    DobbyHook((void *)(base + 0x152C018), (void *)hook_PickUpUpdate, (void **)&old_PickUpUpdate);
 #endif
-
     return nullptr;
 }
 
 jobjectArray GetFeatureList(JNIEnv *env, jobject context) {
-    jobjectArray ret;
-
     const char *features[] = {
-            OBFUSCATE("Category_GOLDEN MOD • OGONI7"),
-            OBFUSCATE("0_Toggle_Бессмертие (God Mode)"),
-            OBFUSCATE("1_Toggle_Заморозка бабки"),
-            OBFUSCATE("2_Toggle_Невидимость"),
-            OBFUSCATE("3_Toggle_Отключить погоню"),
-            OBFUSCATE("Category_GMOD NOCLIP И ПРЕДМЕТЫ"),
-            OBFUSCATE("4_Toggle_Noclip (Полёт как в GMod)"),
-            OBFUSCATE("5_SeekBar_Скорость полёта_1_15"),
-            OBFUSCATE("6_Toggle_Супер-скорость бега (x3)"),
-            OBFUSCATE("7_Toggle_Анти-паук (Подвал)"),
-            OBFUSCATE("8_Button_Телепорт всех предметов ко мне"),
+        OBFUSCATE("Category_GOLDEN MOD • OGONI7"),
+        OBFUSCATE("0_Toggle_Бессмертие (God Mode)"),
+        OBFUSCATE("1_Toggle_Заморозка бабки"),
+        OBFUSCATE("2_Toggle_Невидимость"),
+        OBFUSCATE("3_Toggle_Отключить погоню"),
+        OBFUSCATE("Category_GMOD NOCLIP И ПРЕДМЕТЫ"),
+        OBFUSCATE("4_Toggle_Noclip (Полёт как в GMod)"),
+        OBFUSCATE("5_SeekBar_Скорость полёта_1_15"),
+        OBFUSCATE("6_Toggle_Супер-скорость бега (x3)"),
+        OBFUSCATE("7_Toggle_Анти-паук (Подвал)"),
+        OBFUSCATE("8_Button_Телепорт всех предметов ко мне"),
     };
-
-    int Total_Feature = (sizeof features / sizeof features[0]);
-    ret = (jobjectArray)
-            env->NewObjectArray(Total_Feature, env->FindClass(OBFUSCATE("java/lang/String")),
-                                env->NewStringUTF(""));
-
-    for (int i = 0; i < Total_Feature; i++)
-        env->SetObjectArrayElement(ret, i, env->NewStringUTF(features[i]));
-
-    return (ret);
+    int total = sizeof(features) / sizeof(features[0]);
+    jobjectArray ret = env->NewObjectArray(total, env->FindClass(OBFUSCATE("java/lang/String")), env->NewStringUTF(""));
+    for (int i = 0; i < total; i++) env->SetObjectArrayElement(ret, i, env->NewStringUTF(features[i]));
+    return ret;
 }
 
-void Changes(JNIEnv *env, jclass clazz, jobject obj,
-             jint featNum, jstring featName, jint value, jlong Lvalue,
-             jboolean boolean, jstring str) {
-
+void Changes(JNIEnv *env, jclass clazz, jobject obj, jint featNum, jstring featName, jint value, jlong Lvalue, jboolean boolean, jstring str) {
     switch (featNum) {
-        case 0:
-            feature1 = boolean;
-            if (feature1) gPatches.godMode.Modify();
-            else gPatches.godMode.Restore();
-            break;
-        case 1:
-            feature2 = boolean;
-            if (feature2) gPatches.freezeGranny.Modify();
-            else gPatches.freezeGranny.Restore();
-            break;
-        case 2:
-            feature3 = boolean;
-            if (feature3) gPatches.invisibility.Modify();
-            else gPatches.invisibility.Restore();
-            break;
-        case 3:
-            feature4 = boolean;
-            if (feature4) gPatches.noChase.Modify();
-            else gPatches.noChase.Restore();
-            break;
-        case 4:
-            flyMode = boolean;
-            if (flyMode) {
-                gPatches.noFallDamage.Modify();
-                Toast(env, obj, OBFUSCATE("GMod Noclip: ON!"), ToastLength::LENGTH_SHORT);
-            }
-            break;
-        case 5:
-            flySpeed = value;
-            break;
-        case 6:
-            superSpeed = boolean;
-            break;
-        case 7:
-            antiSpider = boolean;
-            if (antiSpider) gPatches.antiSpider.Modify();
-            else gPatches.antiSpider.Restore();
-            break;
-        case 8:
-            teleportItemsTrigger = true;
-            Toast(env, obj, OBFUSCATE("Предметы телепортированы!"), ToastLength::LENGTH_SHORT);
-            break;
+        case 0: fGod = boolean; if (fGod) pGod.Modify(); else pGod.Restore(); break;
+        case 1: fFreeze = boolean; if (fFreeze) pFreeze.Modify(); else pFreeze.Restore(); break;
+        case 2: fInvis = boolean; if (fInvis) pInvis.Modify(); else pInvis.Restore(); break;
+        case 3: fNoChase = boolean; if (fNoChase) pNoChase.Modify(); else pNoChase.Restore(); break;
+        case 4: flyMode = boolean; if (flyMode) { pNoFall.Modify(); Toast(env, obj, OBFUSCATE("GMod Noclip: ON!"), ToastLength::LENGTH_SHORT); } break;
+        case 5: flySpeed = value; break;
+        case 6: superSpeed = boolean; break;
+        case 7: antiSpider = boolean; if (antiSpider) pNoSpider.Modify(); else pNoSpider.Restore(); break;
+        case 8: tpItems = true; Toast(env, obj, OBFUSCATE("Предметы телепортированы!"), ToastLength::LENGTH_SHORT); break;
     }
 }
 
