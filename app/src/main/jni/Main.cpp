@@ -62,15 +62,16 @@ void hook_FPSFixedUpdate(void *instance) {
         }
     }
 
-    // Телепорт всех настоящих подбираемых предметов с тегом "Pickup" перед игроком!
     if (tpItems && hasPos && il2cpp_string_new && GO_FindWithTag) {
         tpItems = false;
-        void *tag = il2cpp_string_new("Pickup");
-        if (tag) {
+        const char *tags[] = { "pickup", "Pickup", "pickUp", "item", "Item" };
+        Vector3 base = { pPos.x + pFwd.x * 1.4f, pPos.y + 0.5f, pPos.z + pFwd.z * 1.4f };
+        int c = 0;
+        for (int tIdx = 0; tIdx < 5; tIdx++) {
+            void *tag = il2cpp_string_new(tags[tIdx]);
+            if (!tag) continue;
             Il2CppArray *arr = GO_FindWithTag(tag);
             if (arr && arr->max_length > 0 && arr->max_length < 500) {
-                Vector3 base = { pPos.x + pFwd.x * 1.4f, pPos.y + 0.3f, pPos.z + pFwd.z * 1.4f };
-                int c = 0;
                 for (uintptr_t i = 0; i < arr->max_length; i++) {
                     uintptr_t go = (uintptr_t)arr->vector[i];
                     if (go > 0x10000000ULL && go < 0x8000000000ULL) {
