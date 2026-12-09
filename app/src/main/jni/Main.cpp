@@ -22,14 +22,6 @@
 struct Vector3 { float x, y, z; };
 struct Quaternion { float x, y, z, w; };
 
-struct Il2CppArray {
-    void *klass;
-    void *monitor;
-    void *bounds;
-    uintptr_t max_length;
-    void *vector[1];
-};
-
 MemoryPatch pGod, pFreeze, pInvis, pNoChase, pNoFall, pNoSpider;
 bool fGod = false, fFreeze = false, fInvis = false, fNoChase = false;
 bool flyMode = false, superSpeed = false, antiSpider = false, tpItems = false;
@@ -42,8 +34,40 @@ void (*GetPos)(void *, Vector3 *);
 void (*SetPos)(void *, Vector3 *);
 void (*GetRot)(void *, Quaternion *);
 void *(*GO_GetTransform)(void *gameObject);
-Il2CppArray *(*GO_FindWithTag)(void *tagStr);
-void *(*il2cpp_string_new)(const char *str);
+
+void (*old_PickUpUpdate)(void *instance);
+void hook_PickUpUpdate(void *instance) {
+    if (instance && tpItems && hasPos) {
+        tpItems = false;
+        // Настоящие предметы на карте (без моделей в руках и без приклеивания к камере!)
+        const uintptr_t goOffs[] = {
+            0x1E8, 0x1F8, 0x228,
+            0x380, 0x390, 0x3A0, 0x3B0, 0x3C8,
+            0x3E0, 0x3F0, 0x400, 0x420, 0x448,
+            0x470, 0x480, 0x490, 0x4A0, 0x4B0,
+            0x4E0, 0x4F0, 0x510, 0x520, 0x538,
+            0x548
+        };
+        Vector3 base = { pPos.x + pFwd.x * 1.4f, pPos.y + 0.5f, pPos.z + pFwd.z * 1.4f };
+        int c = 0;
+        for (int i = 0; i < 24; i++) {
+            uintptr_t go = *(uintptr_t *)((uintptr_t)instance + goOffs[i]);
+            if (go > 0x10000000ULL && go < 0x8000000000ULL) {
+                // НЕ включаем SetActive(true), чтобы не вылезали модели рук!
+                uintptr_t tr = (uintptr_t)GO_GetTransform((void *)go);
+                if (tr > 0x10000000ULL && tr < 0x8000000000ULL) {
+                    uintptr_t nat = *(uintptr_t *)(tr + 0x10);
+                    if (nat > 0x10000000ULL && nat < 0x8000000000ULL) {
+                        Vector3 t = { base.x + ((c % 6) - 2.5f) * 0.25f, base.y + ((c / 6) % 4) * 0.25f, base.z };
+                        SetPos((void *)nat, &t);
+                        c++;
+                    }
+                }
+            }
+        }
+    }
+    old_PickUpUpdate(instance);
+}
 
 void (*old_FPSFixedUpdate)(void *instance);
 void hook_FPSFixedUpdate(void *instance) {
@@ -61,35 +85,6 @@ void hook_FPSFixedUpdate(void *instance) {
             hasPos = true;
         }
     }
-
-    if (tpItems && hasPos && il2cpp_string_new && GO_FindWithTag) {
-        tpItems = false;
-        const char *tags[] = { "pickup", "Pickup", "pickUp", "item", "Item" };
-        Vector3 base = { pPos.x + pFwd.x * 1.4f, pPos.y + 0.5f, pPos.z + pFwd.z * 1.4f };
-        int c = 0;
-        for (int tIdx = 0; tIdx < 5; tIdx++) {
-            void *tag = il2cpp_string_new(tags[tIdx]);
-            if (!tag) continue;
-            Il2CppArray *arr = GO_FindWithTag(tag);
-            if (arr && arr->max_length > 0 && arr->max_length < 500) {
-                for (uintptr_t i = 0; i < arr->max_length; i++) {
-                    uintptr_t go = (uintptr_t)arr->vector[i];
-                    if (go > 0x10000000ULL && go < 0x8000000000ULL) {
-                        uintptr_t itemTr = (uintptr_t)GO_GetTransform((void *)go);
-                        if (itemTr > 0x10000000ULL && itemTr < 0x8000000000ULL) {
-                            uintptr_t nat = *(uintptr_t *)(itemTr + 0x10);
-                            if (nat > 0x10000000ULL && nat < 0x8000000000ULL) {
-                                Vector3 t = { base.x + ((c % 6) - 2.5f) * 0.25f, base.y + ((c / 6) % 4) * 0.25f, base.z };
-                                SetPos((void *)nat, &t);
-                                c++;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     if (superSpeed && !flyMode) {
         *(float *)((uintptr_t)instance + 0x40) = 14.0f;
         *(float *)((uintptr_t)instance + 0x44) = 12.0f;
@@ -128,16 +123,11 @@ void hook_FPSFixedUpdate(void *instance) {
 void *hack_thread(void *) {
     do { sleep(1); } while (!isLibraryLoaded(targetLibName));
     uintptr_t base = getLibraryAddress(targetLibName);
-    void *handle = dlopen(targetLibName, RTLD_LAZY);
-    if (handle) {
-        il2cpp_string_new = (void *(*)(const char *))dlsym(handle, OBFUSCATE("il2cpp_string_new"));
-    }
 #if defined(__aarch64__)
     GetPos = (void (*)(void *, Vector3 *))(base + 0x2AAAA10);
     SetPos = (void (*)(void *, Vector3 *))(base + 0x2AAAADC);
     GetRot = (void (*)(void *, Quaternion *))(base + 0x2AAB138);
     GO_GetTransform = (void *(*)(void *))(base + 0x2A9F7A4);
-    GO_FindWithTag = (Il2CppArray *(*)(void *))(base + 0x2A9FE6C);
     pGod = MemoryPatch::createWithHex(base + 0x145C468, OBFUSCATE("C0 03 5F D6"));
     pFreeze = MemoryPatch::createWithHex(base + 0x1455230, OBFUSCATE("C0 03 5F D6"));
     pInvis = MemoryPatch::createWithHex(base + 0x14D8C8C, OBFUSCATE("C0 03 5F D6"));
@@ -145,6 +135,7 @@ void *hack_thread(void *) {
     pNoFall = MemoryPatch::createWithHex(base + 0x14E756C, OBFUSCATE("C0 03 5F D6"));
     pNoSpider = MemoryPatch::createWithHex(base + 0x14E7C60, OBFUSCATE("C0 03 5F D6"));
     DobbyHook((void *)(base + 0x14E5034), (void *)hook_FPSFixedUpdate, (void **)&old_FPSFixedUpdate);
+    DobbyHook((void *)(base + 0x152C018), (void *)hook_PickUpUpdate, (void **)&old_PickUpUpdate);
 #endif
     return nullptr;
 }
