@@ -38,22 +38,24 @@ void (*old_PickUpUpdate)(void *instance);
 void hook_PickUpUpdate(void *instance) {
     if (instance && tpItems && hasPos) {
         tpItems = false;
+        // Только 100% проверенные поля Transform из dump.cs!
         const uintptr_t offs[] = {
-            0x1F0, 0x200, 0x210, 0x220, 0x230, 0x240, 0x250, 0x260, 0x270, 0x280,
-            0x290, 0x2A0, 0x2B0, 0x2C0, 0x2D0, 0x2E0, 0x2F0, 0x300, 0x310, 0x320,
-            0x330, 0x340, 0x350, 0x360, 0x370, 0x388, 0x398, 0x3A8, 0x3B8, 0x3D0,
-            0x3E8, 0x3F8, 0x408, 0x428, 0x450, 0x478, 0x488, 0x498, 0x4A8, 0x4B8,
-            0x4E8, 0x4F8, 0x518, 0x528, 0x540, 0x550, 0x870, 0x880, 0x890, 0x8A0
+            0x1F0, 0x200, 0x210, 0x220, 0x230,
+            0x388, 0x398, 0x3A8, 0x3B8, 0x3D0,
+            0x3E8, 0x3F8, 0x408, 0x428, 0x450,
+            0x478, 0x488, 0x498, 0x4A8, 0x4B8,
+            0x4E8, 0x4F8, 0x518, 0x528, 0x540,
+            0x550, 0x870, 0x880, 0x890, 0x8A0
         };
         Vector3 base = { pPos.x + pFwd.x * 1.4f, pPos.y + 0.4f, pPos.z + pFwd.z * 1.4f };
         int c = 0;
-        for (int i = 0; i < 50; i++) {
-            void *tr = *(void **)((uintptr_t)instance + offs[i]);
-            if (tr) {
-                void *nat = *(void **)((uintptr_t)tr + 0x10);
-                if (nat) {
+        for (int i = 0; i < 30; i++) {
+            uintptr_t tr = *(uintptr_t *)((uintptr_t)instance + offs[i]);
+            if (tr > 0x10000000ULL && tr < 0x8000000000ULL) {
+                uintptr_t nat = *(uintptr_t *)(tr + 0x10);
+                if (nat > 0x10000000ULL && nat < 0x8000000000ULL) {
                     Vector3 t = { base.x + ((c % 5) - 2) * 0.25f, base.y + ((c / 5) % 4) * 0.25f, base.z };
-                    SetPos(nat, &t);
+                    SetPos((void *)nat, &t);
                     c++;
                 }
             }
